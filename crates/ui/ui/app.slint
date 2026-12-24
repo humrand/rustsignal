@@ -1,0 +1,857 @@
+import { ListView, ScrollView, Palette } from "std-widgets.slint";
+
+export global Theme {
+    in-out property <bool> dark: true;
+    in-out property <color> accent: #7a2fd0;
+    in-out property <float> scale: 1.0;
+    out property <color> bg: dark ? #1b1b1b : #ffffff;
+    out property <color> panel: dark ? #2c2c2c : #f0f0f3;
+    out property <color> sel: dark ? #333333 : #e3e3e8;
+    out property <color> hover: dark ? #262626 : #f4f4f7;
+    out property <color> text: dark ? #ffffff : #1b1b1b;
+    out property <color> sub: dark ? #a0a0a0 : #6b6b72;
+    out property <color> bubble-in: dark ? #2e2e2e : #e9e9ee;
+    out property <color> line: dark ? #2a2a2a : #dcdce2;
+    out property <length> fs: 15px * scale;
+}
+
+export global Prefs {
+    in-out property <bool> notifications: true;
+    in-out property <int> notify-content: 0;
+    in-out property <bool> notify-calls: true;
+    in-out property <bool> read-receipts: true;
+    in-out property <bool> minimize-on-close: true;
+    in-out property <int> accent-index: 0;
+    in-out property <int> font-size: 1;
+    in-out property <bool> lock-enabled: false;
+    in-out property <string> account-number;
+    in-out property <string> profile-name;
+    in-out property <string> profile-about;
+    callback changed();
+    callback save-profile(string, string);
+    callback set-pin(string);
+    callback clear-pin();
+}
+
+export struct Conv {
+    id: string,
+    title: string,
+    last: string,
+    time: string,
+    unread: int,
+    is-group: bool,
+    tint: color,
+    initial: string,
+    avatar: image,
+    has-avatar: bool,
+}
+export struct Reac { emoji: string, count: int, mine: bool }
+export struct Msg {
+    id: string,
+    author: string,
+    text: string,
+    outgoing: bool,
+    time: string,
+    kind: int,
+    image: image,
+    has-image: bool,
+    reactions: [Reac],
+}
+
+component Tip inherits Rectangle {
+    in property <string> text;
+    in property <bool> show;
+    width: t.preferred-width + 18px;
+    height: 26px;
+    border-radius: 6px;
+    background: #101010e6;
+    opacity: root.show ? 1 : 0;
+    visible: self.opacity > 0.01;
+    animate opacity { duration: 140ms; easing: ease-out; }
+    t := Text { text: root.text; color: white; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+}
+
+component IconButton inherits Rectangle {
+    in property <string> glyph;
+    in property <string> tip;
+    in property <bool> active: false;
+    in property <bool> tip-right: false;
+    in property <length> size: 44px;
+    in property <length> glyph-size: 20px;
+    callback clicked();
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2.6;
+    background: root.active ? Theme.sel : (ta.has-hover ? Theme.hover : transparent);
+    animate background { duration: 130ms; }
+    Text { text: root.glyph; font-size: root.glyph-size; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; }
+    Tip {
+        text: root.tip;
+        show: ta.has-hover;
+        x: root.tip-right ? root.width + 6px : (root.width - self.width) / 2;
+        y: root.tip-right ? (root.height - self.height) / 2 : root.height + 4px;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Avatar inherits Rectangle {
+    in property <string> initial;
+    in property <color> tint;
+    in property <image> photo;
+    in property <bool> has-photo: false;
+    in property <length> size: 48px;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    background: root.tint;
+    clip: true;
+    Text {
+        visible: !root.has-photo;
+        text: root.initial;
+        color: white;
+        font-size: root.size * 0.42;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.has-photo : Image { source: root.photo; width: root.size; height: root.size; image-fit: cover; }
+}
+
+component Switch inherits Rectangle {
+    in-out property <bool> checked;
+    callback toggled(bool);
+    width: 46px;
+    height: 26px;
+    border-radius: 13px;
+    background: root.checked ? Theme.accent : #6a6a72;
+    animate background { duration: 160ms; }
+    Rectangle {
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: white;
+        y: 3px;
+        x: root.checked ? 23px : 3px;
+        animate x { duration: 160ms; easing: ease-out; }
+    }
+    TouchArea { clicked => { root.checked = !root.checked; root.toggled(root.checked); } }
+}
+
+component Seg inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> current;
+    callback picked(int);
+    height: 34px;
+    border-radius: 9px;
+    background: Theme.panel;
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 3px;
+        for o[i] in root.options : Rectangle {
+            border-radius: 7px;
+            background: i == root.current ? Theme.accent : transparent;
+            animate background { duration: 150ms; }
+            Text {
+                text: o;
+                color: i == root.current ? white : Theme.text;
+                font-size: 13px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            TouchArea { clicked => { root.current = i; root.picked(i); } }
+        }
+    }
+}
+
+component Field inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <bool> password: false;
+    callback accepted();
+    height: 38px;
+    border-radius: 9px;
+    background: Theme.panel;
+    inp := TextInput {
+        x: 12px;
+        width: parent.width - 24px;
+        height: parent.height;
+        vertical-alignment: center;
+        color: Theme.text;
+        font-size: 14px;
+        single-line: true;
+        input-type: root.password ? InputType.password : InputType.text;
+        text <=> root.text;
+        accepted => { root.accepted(); }
+    }
+    if inp.text == "" : Text {
+        x: 12px;
+        height: parent.height;
+        text: root.placeholder;
+        color: Theme.sub;
+        font-size: 14px;
+        vertical-alignment: center;
+    }
+}
+
+component Button inherits Rectangle {
+    in property <string> label;
+    in property <bool> danger: false;
+    callback clicked();
+    height: 36px;
+    width: t.preferred-width + 32px;
+    border-radius: 18px;
+    background: root.danger ? (ta.has-hover ? #e04a4a : #c93a3a) : (ta.has-hover ? Theme.accent.brighter(0.15) : Theme.accent);
+    animate background { duration: 130ms; }
+    t := Text { text: root.label; color: white; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component SettingRow inherits Rectangle {
+    in property <string> title;
+    in property <string> desc;
+    height: root.desc == "" ? 52px : 64px;
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        Text { text: root.title; color: Theme.text; font-size: 15px; }
+        if root.desc != "" : Text { text: root.desc; color: Theme.sub; font-size: 12px; wrap: word-wrap; }
+    }
+    @children
+}
+
+component Section inherits Text {
+    color: Theme.accent;
+    font-size: 13px;
+    font-weight: 700;
+    height: 40px;
+    vertical-alignment: bottom;
+}
+
+component MessageRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> outgoing;
+    in property <string> time;
+    in property <int> kind;
+    in property <image> photo;
+    in property <bool> has-image;
+    in property <[Reac]> reactions;
+    in property <length> max-w;
+    callback react(string, bool);
+    callback delete-me();
+    callback delete-all();
+
+    property <length> img-w: 256px;
+    property <length> img-h: !root.has-image ? 0px : (root.photo.width > 0 ? min(root.img-w * root.photo.height / root.photo.width, 340px) : 150px);
+    property <length> top: root.has-image ? 8px + root.img-h + 6px : 9px;
+    property <length> txt-h: root.text == "" ? 0px : txt.preferred-height;
+    property <length> react-h: root.reactions.length > 0 ? 22px : 0px;
+    property <bool> hovering: rta.has-hover || mb-ta.has-hover || eb-ta.has-hover;
+    property <float> appear: 0;
+
+    height: root.kind == 0 ? bubble.height + root.react-h + 10px : 44px;
+    opacity: root.appear;
+    animate appear { duration: 220ms; easing: ease-out; }
+    init => { self.appear = 1; }
+
+    rta := TouchArea {
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down && root.kind == 0) {
+                menu.show();
+            }
+        }
+    }
+
+    bubble := Rectangle {
+        visible: root.kind == 0;
+        y: 4px;
+        width: root.has-image ? root.img-w + 16px : min(root.max-w, max(txt.preferred-width, tm.preferred-width) + 28px);
+        height: root.kind == 0 ? root.top + root.txt-h + (root.txt-h > 0px ? 3px : 0px) + 14px + 7px : 0px;
+        x: root.outgoing ? root.width - self.width - 18px : 18px;
+        border-radius: 18px;
+        background: root.outgoing ? Theme.accent : Theme.bubble-in;
+        if root.has-image : Rectangle {
+            x: 8px;
+            y: 8px;
+            width: root.img-w;
+            height: root.img-h;
+            border-radius: 12px;
+            clip: true;
+            background: #00000030;
+            if root.photo.width > 0 : Image { source: root.photo; width: parent.width; height: parent.height; image-fit: cover; }
+            if root.photo.width == 0 : Text { text: "🖼"; font-size: 34px; horizontal-alignment: center; vertical-alignment: center; }
+        }
+        txt := Text {
+            x: 14px;
+            y: root.top;
+            width: bubble.width - 28px;
+            text: root.text;
+            wrap: word-wrap;
+            color: root.outgoing ? white : Theme.text;
+            font-size: Theme.fs;
+        }
+        tm := Text {
+            x: 14px;
+            y: root.top + root.txt-h + (root.txt-h > 0px ? 3px : 0px);
+            width: bubble.width - 28px;
+            text: root.time;
+            color: root.outgoing ? #ffffffb0 : Theme.sub;
+            font-size: 11px;
+            horizontal-alignment: right;
+        }
+    }
+
+    // Botones que aparecen al pasar el ratón por encima
+    eb := Rectangle {
+        visible: root.kind == 0 && root.hovering;
+        width: 30px;
+        height: 30px;
+        y: 6px;
+        x: root.outgoing ? bubble.x - 70px : bubble.x + bubble.width + 8px;
+        border-radius: 15px;
+        background: eb-ta.has-hover ? Theme.sel : Theme.panel;
+        Text { text: "😊"; font-size: 15px; horizontal-alignment: center; vertical-alignment: center; }
+        Tip { text: "Reaccionar"; show: eb-ta.has-hover; x: (parent.width - self.width) / 2; y: parent.height + 4px; }
+        eb-ta := TouchArea { clicked => { menu.show(); } }
+    }
+    mb := Rectangle {
+        visible: root.kind == 0 && root.hovering;
+        width: 30px;
+        height: 30px;
+        y: 6px;
+        x: root.outgoing ? bubble.x - 36px : bubble.x + bubble.width + 42px;
+        border-radius: 15px;
+        background: mb-ta.has-hover ? Theme.sel : Theme.panel;
+        Text { text: "⋯"; font-size: 18px; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; }
+        Tip { text: "Más opciones"; show: mb-ta.has-hover; x: (parent.width - self.width) / 2; y: parent.height + 4px; }
+        mb-ta := TouchArea { clicked => { menu.show(); } }
+    }
+
+    // Reacciones
+    HorizontalLayout {
+        y: bubble.y + bubble.height - 4px;
+        height: 22px;
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 4px;
+        alignment: root.outgoing ? end : start;
+        for r in root.reactions : Rectangle {
+            width: p.preferred-width + 16px;
+            height: 22px;
+            border-radius: 11px;
+            background: r.mine ? Theme.accent : Theme.panel;
+            border-width: 1px;
+            border-color: Theme.bg;
+            p := Text {
+                text: r.emoji + (r.count > 1 ? " " + r.count : "");
+                font-size: 12px;
+                color: r.mine ? white : Theme.text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            TouchArea { clicked => { root.react(r.emoji, r.mine); } }
+        }
+    }
+
+    // Texto de llamada (registro)
+    Text {
+        visible: root.kind != 0;
+        text: "📞  " + root.text + " · " + root.time;
+        color: root.kind == 2 ? #ff5f5f : Theme.sub;
+        font-size: 13px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    menu := PopupWindow {
+        x: root.outgoing ? max(0px, bubble.x - 120px) : bubble.x;
+        y: bubble.y + bubble.height + 2px;
+        width: 252px;
+        height: root.outgoing ? 150px : 106px;
+        Rectangle {
+            background: Theme.panel;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: Theme.line;
+            drop-shadow-blur: 14px;
+            drop-shadow-color: #00000080;
+            VerticalLayout {
+                padding: 6px;
+                spacing: 2px;
+                HorizontalLayout {
+                    height: 42px;
+                    spacing: 2px;
+                    for e in ["👍", "❤️", "😂", "😮", "😢", "🙏"] : Rectangle {
+                        border-radius: 10px;
+                        background: ea.has-hover ? Theme.sel : transparent;
+                        animate background { duration: 100ms; }
+                        Text { text: e; font-size: 22px; horizontal-alignment: center; vertical-alignment: center; }
+                        ea := TouchArea { clicked => { root.react(e, false); } }
+                    }
+                }
+                Rectangle {
+                    height: 1px;
+                    background: Theme.line;
+                }
+                Rectangle {
+                    height: 38px;
+                    border-radius: 8px;
+                    background: d1.has-hover ? Theme.sel : transparent;
+                    Text { x: 12px; text: "🗑  Eliminar para mí"; color: Theme.text; font-size: 14px; vertical-alignment: center; }
+                    d1 := TouchArea { clicked => { root.delete-me(); } }
+                }
+                if root.outgoing : Rectangle {
+                    height: 38px;
+                    border-radius: 8px;
+                    background: d2.has-hover ? Theme.sel : transparent;
+                    Text { x: 12px; text: "🗑  Eliminar para todos"; color: #ff6b6b; font-size: 14px; vertical-alignment: center; }
+                    d2 := TouchArea { clicked => { root.delete-all(); } }
+                }
+            }
+        }
+    }
+}
+
+export component App inherits Window {
+    title: "Rustsignal";
+    preferred-width: 1100px;
+    preferred-height: 720px;
+    min-width: 760px;
+    min-height: 520px;
+    background: Theme.bg;
+    default-font-size: 14px;
+
+    in property <bool> linked: false;
+    in property <bool> locked: false;
+    in property <string> lock-error;
+    in property <image> qr;
+    in property <string> status: "Iniciando…";
+    in property <[Conv]> convs;
+    in property <[Msg]> msgs;
+    in-out property <string> selected;
+    in-out property <int> page: 0;
+    in property <string> sel-title;
+    in property <string> sel-initial;
+    in property <color> sel-tint: #3a76f0;
+    in property <image> sel-avatar;
+    in property <bool> sel-has-avatar: false;
+    property <[color]> swatches: [#7a2fd0, #3a76f0, #1f9d6a, #e07a1f, #d03f4f, #c93ab0, #1f8fb8, #6b7a1f];
+    property <string> new-pin;
+    // Llamada: 0 ninguna, 1 entrante, 2 llamando, 3 conectando, 4 en curso
+    in property <int> call-phase: 0;
+    in property <string> call-name;
+    in-out property <bool> call-muted: false;
+    in-out property <int> call-secs: 0;
+
+    callback link-requested();
+    callback select(string);
+    callback send(string);
+    callback attach();
+    callback search(string);
+    callback quit();
+    callback call(bool);
+    callback react(string, string, string, bool);
+    callback delete-me(string);
+    callback delete-all(string);
+    callback unlock(string);
+    callback call-accept();
+    callback call-hangup();
+    callback call-mute(bool);
+
+    Timer {
+        running: root.call-phase == 4;
+        interval: 1s;
+        triggered => { root.call-secs += 1; }
+    }
+
+    init => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
+
+    // ---- Vincular ----
+    if !root.linked && !root.locked : VerticalLayout {
+        alignment: center;
+        spacing: 16px;
+        Text { text: "Vincula este dispositivo"; color: Theme.text; font-size: 24px; horizontal-alignment: center; }
+        Text { text: "Signal móvil → Ajustes → Dispositivos vinculados → +"; color: Theme.sub; horizontal-alignment: center; }
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 280px;
+                height: 280px;
+                background: white;
+                border-radius: 8px;
+                Image { source: root.qr; width: 264px; height: 264px; image-fit: contain; }
+            }
+        }
+        HorizontalLayout { alignment: center; Button { label: "Generar código QR"; clicked => { root.link-requested(); } } }
+        Text { text: root.status; color: Theme.sub; horizontal-alignment: center; wrap: word-wrap; }
+    }
+
+    // ---- Principal ----
+    if root.linked && !root.locked : HorizontalLayout {
+        // Barra lateral de iconos
+        Rectangle {
+            width: 72px;
+            background: Theme.bg;
+            VerticalLayout {
+                padding: 14px;
+                spacing: 10px;
+                alignment: start;
+                IconButton { glyph: "💬"; tip: "Chats"; tip-right: true; active: root.page == 0; clicked => { root.page = 0; } }
+                IconButton { glyph: "📞"; tip: "Llamadas (próximamente)"; tip-right: true; }
+            }
+            IconButton {
+                x: 14px;
+                y: parent.height - 116px;
+                glyph: "⚙";
+                tip: "Ajustes";
+                tip-right: true;
+                active: root.page == 1;
+                clicked => { root.page = 1; }
+            }
+            IconButton {
+                x: 14px;
+                y: parent.height - 58px;
+                glyph: "⏻";
+                tip: "Salir de Rustsignal";
+                tip-right: true;
+                clicked => { root.quit(); }
+            }
+        }
+
+        // ---------- Chats ----------
+        if root.page == 0 : HorizontalLayout {
+            Rectangle {
+                width: 340px;
+                background: Theme.bg;
+                VerticalLayout {
+                    padding-top: 16px;
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        height: 32px;
+                        Text { text: "Chats"; color: Theme.text; font-size: 20px; font-weight: 700; }
+                    }
+                    Rectangle {
+                        height: 56px;
+                        Field {
+                            x: 12px;
+                            y: 10px;
+                            width: parent.width - 24px;
+                            height: 36px;
+                            placeholder: "Buscar";
+                            changed text => { root.search(self.text); }
+                        }
+                    }
+                    ListView {
+                        for c in root.convs : Rectangle {
+                            height: 72px;
+                            Rectangle {
+                                x: 6px;
+                                width: parent.width - 12px;
+                                border-radius: 12px;
+                                background: c.id == root.selected ? Theme.sel : (ta.has-hover ? Theme.hover : transparent);
+                                animate background { duration: 120ms; }
+                            }
+                            Avatar { x: 16px; y: 12px; initial: c.initial; tint: c.tint; photo: c.avatar; has-photo: c.has-avatar; }
+                            Text {
+                                x: 76px;
+                                y: 15px;
+                                width: parent.width - 76px - 74px;
+                                text: (c.is-group ? "👥 " : "") + c.title;
+                                color: Theme.text;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                            Text {
+                                x: 76px;
+                                y: 39px;
+                                width: parent.width - 76px - 56px;
+                                text: c.last;
+                                color: Theme.sub;
+                                font-size: 13px;
+                                font-weight: c.unread > 0 ? 700 : 400;
+                                overflow: elide;
+                            }
+                            Text { x: parent.width - 74px; y: 16px; width: 62px; text: c.time; color: Theme.sub; font-size: 12px; horizontal-alignment: right; }
+                            if c.unread > 0 : Rectangle {
+                                x: parent.width - 44px;
+                                y: 40px;
+                                width: 28px;
+                                height: 20px;
+                                border-radius: 10px;
+                                background: Theme.accent;
+                                Text { text: c.unread; color: white; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                            ta := TouchArea { clicked => { root.select(c.id); } }
+                        }
+                    }
+                    Text { text: root.status; color: Theme.sub; font-size: 12px; height: 28px; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+                }
+            }
+
+            Rectangle { width: 1px; background: Theme.line; }
+
+            Rectangle {
+                background: Theme.bg;
+                if root.selected == "" : Text {
+                    text: "Selecciona una conversación";
+                    color: Theme.sub;
+                    font-size: 16px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                if root.selected != "" : VerticalLayout {
+                    Rectangle {
+                        height: 64px;
+                        Avatar { x: 16px; y: 8px; size: 48px; initial: root.sel-initial; tint: root.sel-tint; photo: root.sel-avatar; has-photo: root.sel-has-avatar; }
+                        Text { x: 76px; text: root.sel-title; color: Theme.text; font-size: 16px; font-weight: 600; vertical-alignment: center; height: parent.height; }
+                        IconButton { x: parent.width - 108px; y: 12px; size: 40px; glyph: "🎥"; glyph-size: 18px; tip: "Videollamada"; clicked => { root.call(true); } }
+                        IconButton { x: parent.width - 60px; y: 12px; size: 40px; glyph: "📞"; glyph-size: 18px; tip: "Llamada de voz"; clicked => { root.call(false); } }
+                    }
+                    list := ListView {
+                        for m in root.msgs : MessageRow {
+                            text: m.text;
+                            outgoing: m.outgoing;
+                            time: m.time;
+                            kind: m.kind;
+                            photo: m.image;
+                            has-image: m.has-image;
+                            reactions: m.reactions;
+                            max-w: self.width * 0.66;
+                            react(e, rm) => { root.react(m.id, m.author, e, rm); }
+                            delete-me => { root.delete-me(m.id); }
+                            delete-all => { root.delete-all(m.id); }
+                        }
+                        changed content-height => {
+                            self.content-y = min(0px, self.visible-height - self.content-height);
+                        }
+                    }
+                    Rectangle {
+                        height: 68px;
+                        IconButton { x: 10px; y: 12px; size: 44px; glyph: "📎"; tip: "Enviar foto, audio o archivo"; clicked => { root.attach(); } }
+                        Rectangle {
+                            x: 62px;
+                            y: 12px;
+                            width: parent.width - 62px - 14px - (input.text == "" ? 0px : 52px);
+                            height: 44px;
+                            border-radius: 22px;
+                            background: Theme.panel;
+                            animate width { duration: 150ms; easing: ease-out; }
+                            input := TextInput {
+                                x: 20px;
+                                width: parent.width - 40px;
+                                height: parent.height;
+                                vertical-alignment: center;
+                                color: Theme.text;
+                                font-size: 15px;
+                                single-line: true;
+                                accepted => {
+                                    root.send(self.text);
+                                    self.text = "";
+                                }
+                            }
+                            if input.text == "" : Text { x: 20px; text: "Mensaje"; color: Theme.sub; font-size: 15px; vertical-alignment: center; height: parent.height; }
+                        }
+                        if input.text != "" : IconButton {
+                            x: parent.width - 54px;
+                            y: 12px;
+                            size: 44px;
+                            glyph: "➤";
+                            tip: "Enviar";
+                            clicked => { root.send(input.text); input.text = ""; }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---------- Ajustes ----------
+        if root.page == 1 : Rectangle {
+            background: Theme.bg;
+            ScrollView {
+                VerticalLayout {
+                    padding-left: 40px;
+                    padding-right: 40px;
+                    padding-top: 24px;
+                    padding-bottom: 40px;
+                    spacing: 4px;
+                    Text { text: "Ajustes"; color: Theme.text; font-size: 26px; font-weight: 700; height: 44px; }
+
+                    Section { text: "PERFIL"; }
+                    Text { text: "Número: " + Prefs.account-number; color: Theme.sub; font-size: 13px; }
+                    pn := Field { placeholder: "Nombre"; text: Prefs.profile-name; }
+                    pa := Field { placeholder: "Acerca de"; text: Prefs.profile-about; }
+                    HorizontalLayout { padding-top: 6px; alignment: start; Button { label: "Guardar perfil"; clicked => { Prefs.save-profile(pn.text, pa.text); } } }
+                    Text {
+                        text: "El nombre de usuario único (usuario.NN) solo se puede cambiar desde Signal en el móvil.";
+                        color: Theme.sub;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+
+                    Section { text: "NOTIFICACIONES"; }
+                    SettingRow {
+                        title: "Activar notificaciones";
+                        desc: "Avisos de escritorio de mensajes nuevos";
+                        Switch { x: parent.width - 46px; y: (parent.height - 26px) / 2; checked: Prefs.notifications; toggled(v) => { Prefs.notifications = v; Prefs.changed(); } }
+                    }
+                    Text { text: "Contenido de la notificación"; color: Theme.text; font-size: 15px; height: 30px; vertical-alignment: bottom; }
+                    Seg {
+                        options: ["Nombre y mensaje", "Solo nombre", "Sin datos"];
+                        current: Prefs.notify-content;
+                        picked(i) => { Prefs.notify-content = i; Prefs.changed(); }
+                    }
+                    SettingRow {
+                        title: "Avisar de llamadas entrantes";
+                        Switch { x: parent.width - 46px; y: (parent.height - 26px) / 2; checked: Prefs.notify-calls; toggled(v) => { Prefs.notify-calls = v; Prefs.changed(); } }
+                    }
+
+                    Section { text: "PRIVACIDAD Y SEGURIDAD"; }
+                    SettingRow {
+                        title: "Confirmaciones de lectura";
+                        desc: "Avisar a los demás cuando lees sus mensajes";
+                        Switch { x: parent.width - 46px; y: (parent.height - 26px) / 2; checked: Prefs.read-receipts; toggled(v) => { Prefs.read-receipts = v; Prefs.changed(); } }
+                    }
+                    Text {
+                        text: "Bloqueo de la aplicación con PIN";
+                        color: Theme.text;
+                        font-size: 15px;
+                        height: 30px;
+                        vertical-alignment: bottom;
+                    }
+                    if !Prefs.lock-enabled : HorizontalLayout {
+                        spacing: 8px;
+                        Field { placeholder: "Nuevo PIN (mín. 4 dígitos)"; password: true; text <=> root.new-pin; }
+                        Button { label: "Activar"; clicked => { Prefs.set-pin(root.new-pin); root.new-pin = ""; } }
+                    }
+                    if Prefs.lock-enabled : HorizontalLayout {
+                        alignment: start;
+                        Button { label: "Desactivar el PIN"; danger: true; clicked => { Prefs.clear-pin(); } }
+                    }
+                    Text {
+                        text: "Tus mensajes se guardan cifrados (SQLCipher). La clave está en el llavero del sistema.";
+                        color: Theme.sub;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+
+                    Section { text: "APARIENCIA"; }
+                    Text { text: "Tema"; color: Theme.text; font-size: 15px; height: 26px; vertical-alignment: bottom; }
+                    Seg {
+                        options: ["Oscuro", "Claro"];
+                        current: Theme.dark ? 0 : 1;
+                        picked(i) => { Theme.dark = i == 0; Palette.color-scheme = i == 0 ? ColorScheme.dark : ColorScheme.light; Prefs.changed(); }
+                    }
+                    Text { text: "Color de las burbujas"; color: Theme.text; font-size: 15px; height: 34px; vertical-alignment: bottom; }
+                    HorizontalLayout {
+                        height: 40px;
+                        spacing: 10px;
+                        alignment: start;
+                        for c[i] in root.swatches : Rectangle {
+                            width: 32px;
+                            height: 32px;
+                            border-radius: 16px;
+                            background: c;
+                            border-width: i == Prefs.accent-index ? 3px : 0px;
+                            border-color: Theme.text;
+                            animate border-width { duration: 120ms; }
+                            TouchArea { clicked => { Prefs.accent-index = i; Theme.accent = c; Prefs.changed(); } }
+                        }
+                    }
+                    Text { text: "Tamaño del texto"; color: Theme.text; font-size: 15px; height: 34px; vertical-alignment: bottom; }
+                    Seg {
+                        options: ["Pequeño", "Normal", "Grande"];
+                        current: Prefs.font-size;
+                        picked(i) => { Prefs.font-size = i; Theme.scale = i == 0 ? 0.88 : (i == 1 ? 1.0 : 1.18); Prefs.changed(); }
+                    }
+
+                    Section { text: "GENERAL"; }
+                    SettingRow {
+                        title: "Minimizar al cerrar la ventana";
+                        desc: "La aplicación sigue activa para avisarte de mensajes";
+                        Switch { x: parent.width - 46px; y: (parent.height - 26px) / 2; checked: Prefs.minimize-on-close; toggled(v) => { Prefs.minimize-on-close = v; Prefs.changed(); } }
+                    }
+                    HorizontalLayout { padding-top: 10px; alignment: start; Button { label: "Salir de Rustsignal"; danger: true; clicked => { root.quit(); } } }
+                }
+            }
+        }
+    }
+
+    // ---- Bloqueo ----
+    if root.locked : Rectangle {
+        background: Theme.bg;
+        VerticalLayout {
+            alignment: center;
+            spacing: 14px;
+            Text { text: "🔒"; font-size: 44px; horizontal-alignment: center; }
+            Text { text: "Introduce tu PIN"; color: Theme.text; font-size: 20px; horizontal-alignment: center; }
+            HorizontalLayout {
+                alignment: center;
+                lp := Field { width: 240px; placeholder: "PIN"; password: true; accepted => { root.unlock(self.text); self.text = ""; } }
+            }
+            Text { text: root.lock-error; color: #ff6b6b; font-size: 13px; horizontal-alignment: center; }
+            HorizontalLayout { alignment: center; Button { label: "Desbloquear"; clicked => { root.unlock(lp.text); lp.text = ""; } } }
+        }
+    }
+
+    // ---- Llamada ----
+    if root.call-phase != 0 && !root.locked : Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 18px;
+        width: 360px;
+        height: 168px;
+        border-radius: 20px;
+        background: Theme.panel;
+        border-width: 1px;
+        border-color: Theme.line;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #000000a0;
+        VerticalLayout {
+            padding: 16px;
+            spacing: 6px;
+            Text { text: root.call-name; color: Theme.text; font-size: 18px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
+            Text {
+                text: root.call-phase == 1 ? "Llamada entrante…" : (root.call-phase == 2 ? "Llamando…" : (root.call-phase == 3 ? "Conectando…" :
+                    "En llamada · " + (floor(root.call-secs / 60) < 10 ? "0" : "") + floor(root.call-secs / 60) + ":" + (mod(root.call-secs, 60) < 10 ? "0" : "") + mod(root.call-secs, 60)));
+                color: Theme.sub;
+                font-size: 14px;
+                horizontal-alignment: center;
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 22px;
+                padding-top: 14px;
+                if root.call-phase == 1 : Rectangle {
+                    width: 56px; height: 56px; border-radius: 28px;
+                    background: dc.has-hover ? #e04a4a : #c93a3a;
+                    animate background { duration: 120ms; }
+                    Text { text: "✕"; color: white; font-size: 22px; horizontal-alignment: center; vertical-alignment: center; }
+                    Tip { text: "Rechazar"; show: dc.has-hover; x: (parent.width - self.width) / 2; y: parent.height + 4px; }
+                    dc := TouchArea { clicked => { root.call-hangup(); } }
+                }
+                if root.call-phase == 1 : Rectangle {
+                    width: 56px; height: 56px; border-radius: 28px;
+                    background: ac2.has-hover ? #2fbf71 : #25a862;
+                    animate background { duration: 120ms; }
+                    Text { text: "📞"; font-size: 22px; horizontal-alignment: center; vertical-alignment: center; }
+                    Tip { text: "Aceptar"; show: ac2.has-hover; x: (parent.width - self.width) / 2; y: parent.height + 4px; }
+                    ac2 := TouchArea { clicked => { root.call-accept(); } }
+                }
+                if root.call-phase != 1 : Rectangle {
+                    width: 56px; height: 56px; border-radius: 28px;
+                    background: root.call-muted ? Theme.accent : (mu.has-hover ? Theme.sel : Theme.bg);
+                    animate background { duration: 120ms; }
+                    Text { text: root.call-muted ? "🔇" : "🎤"; font-size: 22px; horizontal-alignment: center; vertical-alignment: center; }
+                    Tip { text: root.call-muted ? "Activar micrófono" : "Silenciar"; show: mu.has-hover; x: (parent.width - self.width) / 2; y: parent.height + 4px; }
+                    mu := TouchArea { clicked => { root.call-muted = !root.call-muted; root.call-mute(root.call-muted); } }
+                }
+                if root.call-phase != 1 : Rectangle {
+                    width: 56px; height: 56px; border-radius: 28px;
+                    background: hg.has-hover ? #e04a4a : #c93a3a;
+                    animate background { duration: 120ms; }
+                    Text { text: "📞"; font-size: 22px; horizontal-alignment: center; vertical-alignment: center; }
+                    Tip { text: "Colgar"; show: hg.has-hover; x: (parent.width - self.width) / 2; y: parent.height + 4px; }
+                    hg := TouchArea { clicked => { root.call-hangup(); } }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,25 @@
+[package]
+name = "rustsignal-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Llamadas de audio/vídeo con RingRTC. Necesita OUTPUT_DIR apuntando al WebRTC precompilado
+# (carpeta que contiene release/obj/libwebrtc.a). Ver README.
+calls = ["dep:ringrtc"]
+
+[dependencies]
+ringrtc = { git = "https://github.com/signalapp/ringrtc", tag = "v2.78.2", default-features = false, features = ["native"], optional = true }
+# IMPORTANTE: fija `rev` a un commit concreto antes de publicar (ahora sigue main).
+presage = { git = "https://github.com/whisperfish/presage" }
+presage-store-sqlite = { git = "https://github.com/whisperfish/presage" }
+
+anyhow = "1"
+directories = "6"
+futures = "0.3"
+tokio = { version = "1.48", features = ["rt", "macros", "sync", "time"] }
+tracing = "0.1"
+url = "2.5"
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+rand = "0.9"
