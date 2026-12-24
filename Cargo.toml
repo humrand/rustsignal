@@ -1,0 +1,30 @@
+[workspace]
+members = ["crates/core", "crates/ui"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+
+# Mismos parches que usa presage upstream (necesarios para SQLCipher y PQXDH).
+[patch.crates-io]
+libsqlite3-sys = { version = "0.36.0", git = "https://github.com/whisperfish/rusqlite", rev = "2a42b3354c9194700d08aa070f70a131a470e7dc" }
+
+# El ML-KEM sin optimizar puede desbordar la pila en debug al descifrar PQXDH.
+[profile.dev.package.libcrux-ml-kem]
+opt-level = 3
+
+# Día a día: compila rápido y el binario sigue siendo muy veloz.
+[profile.release]
+lto = "thin"
+codegen-units = 8
+panic = "abort"
+strip = true
+opt-level = 3
+
+# Para publicar binarios: `cargo build --profile dist -p rustsignal` (tarda bastante más).
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
