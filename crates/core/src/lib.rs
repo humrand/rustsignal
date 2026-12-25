@@ -656,7 +656,7 @@ async fn list_conversations<S: Store>(manager: &Manager<S, Registered>) -> (Vec<
 async fn last_message<S: Store>(manager: &Manager<S, Registered>, conv: &str, own: Uuid) -> Option<ChatMessage> {
     let thread = parse_conv(conv).ok()?;
     let iter = manager.store().messages(&thread, ..).await.ok()?;
-    iter.rev().flatten().find_map(|c| to_chat_message(&c, own))
+    iter.flatten().find_map(|c| to_chat_message(&c, own))
 }
 
 /// Últimos mensajes con reacciones y borrados ya aplicados, más las imágenes por descargar.
@@ -674,7 +674,7 @@ async fn load_history<S: Store>(
     let mut deleted: HashSet<u64> = HashSet::new();
 
     // De más nuevo a más antiguo: así leemos solo lo necesario.
-    for c in iter.rev().flatten().take(RAW_SCAN) {
+    for c in iter.flatten().take(RAW_SCAN) {
         if let Some((_, id)) = to_delete(&c) {
             deleted.insert(id);
         } else if let Some(r) = to_reaction(&c, own) {
