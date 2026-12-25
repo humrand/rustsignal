@@ -167,6 +167,11 @@ fn main() {
         move || h.send(Command::Link { device_name: "Rustsignal".into() })
     });
 
+    ui.on_sync_requested({
+        let h: Handle = handle.clone();
+        move || h.send(Command::SyncData)
+    });
+
     ui.on_select({
         let h = handle.clone();
         let weak = ui.as_weak();
@@ -541,17 +546,17 @@ fn apply(weak: Weak<App>, item: Ui) {
             }
             Event::Conversations(list) => {
                 ui.set_linked(true);
+                // Al volver a listar (tras sincronizar) se conserva lo que ya se veía.
+                let mut old: HashMap<_, _> = st.all.drain(..).map(|r| (r.id.clone(), r)).collect();
                 st.all = list
                     .into_iter()
-                    .map(|c: ConvSummary| Row {
-                        id: c.id,
-                        title: c.title,
-                        last: String::new(),
-                        ts: 0,
-                        unread: 0,
-                        is_group: c.is_group,
+                    .map(|c: ConvSummary| {
+                        let (last, ts, unread) =
+                            old.remove(&c.id).map(|r| (r.last, r.ts, r.unread)).unwrap_or_default();
+                        Row { id: c.id, title: c.title, last, ts, unread, is_group: c.is_group }
                     })
                     .collect();
+                st.all.sort_by(|a, b| b.ts.cmp(&a.ts));
                 ui.set_status("Cargando conversaciones…".into());
                 refresh(st);
             }
@@ -649,12 +654,26 @@ fn apply(weak: Weak<App>, item: Ui) {
                         ui.set_call_secs(0);
                         ui.set_call_phase(4);
                     }
-                    CallPhase::Ended(_) => ui.set_call_phase(0),
+                    CallPhase::Ended(reason) => {
+                        ui.set_call_phase(0);
+                        if reason != "Concluded" {
+                            ui.set_status(format!("Llamada terminada: {reason}").into());
+                        }
+                    }
                 }
             }
             Event::Synced => {
                 ui.set_linked(true);
                 ui.set_status("Conectado".into());
+            }
+            Event::AskSync => ui.set_sync_phase(1),
+            Event::SyncDone(None) => {
+                ui.set_sync_phase(0);
+                ui.set_status("Datos sincronizados".into());
+            }
+            Event::SyncDone(Some(e)) => {
+                ui.set_sync_error(e.into());
+                ui.set_sync_phase(3);
             }
             Event::Error(e) => ui.set_status(e.into()),
             Event::Image { .. } | Event::Avatar { .. } => {}

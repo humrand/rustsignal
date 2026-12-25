@@ -443,6 +443,10 @@ export component App inherits Window {
     in-out property <int> call-secs: 0;
 
     callback link-requested();
+    // Sincronización: 0 oculta, 1 preguntar, 2 en curso, 3 error
+    in-out property <int> sync-phase: 0;
+    in property <string> sync-error;
+    callback sync-requested();
     callback select(string);
     callback send(string);
     callback attach();
@@ -789,6 +793,38 @@ export component App inherits Window {
             }
             Text { text: root.lock-error; color: #ff6b6b; font-size: 13px; horizontal-alignment: center; }
             HorizontalLayout { alignment: center; Button { label: "Desbloquear"; clicked => { root.unlock(lp.text); lp.text = ""; } } }
+        }
+    }
+
+    // ---- Sincronizar datos ----
+    if root.sync-phase != 0 && root.linked && !root.locked : Rectangle {
+        background: #000000a0;
+        TouchArea { }
+        Rectangle {
+            width: 440px;
+            height: 230px;
+            border-radius: 20px;
+            background: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.line;
+            VerticalLayout {
+                padding: 22px;
+                spacing: 14px;
+                alignment: center;
+                Text { text: "¿Sincronizar tus datos?"; color: Theme.text; font-size: 20px; font-weight: 700; horizontal-alignment: center; }
+                Text {
+                    text: root.sync-phase == 2 ? "Sincronizando…" : (root.sync-phase == 3 ? "No se pudo: " + root.sync-error + ". Abre Signal en el móvil, espera unos segundos y reintenta." : "Trae tus contactos y grupos de Signal. Los mensajes antiguos no se copian.");
+                    color: Theme.sub;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
+                if root.sync-phase != 2 : HorizontalLayout {
+                    alignment: center;
+                    spacing: 12px;
+                    Button { label: "Ahora no"; clicked => { root.sync-phase = 0; } }
+                    Button { label: root.sync-phase == 3 ? "Reintentar" : "Sincronizar"; clicked => { root.sync-phase = 2; root.sync-requested(); } }
+                }
+            }
         }
     }
 

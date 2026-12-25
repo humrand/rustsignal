@@ -109,6 +109,8 @@ pub enum Command {
     MuteCall { muted: bool },
     /// Pide el historial reciente de una conversación (lee de SQLite, sin red).
     LoadHistory { conv: ConvId },
+    /// Traer contactos y grupos del almacenamiento de Signal.
+    SyncData,
     Shutdown,
 }
 
@@ -140,6 +142,10 @@ pub enum Event {
     Call { conv: ConvId, phase: CallPhase },
     /// Websocket conectado y cola pendiente sincronizada.
     Synced,
+    /// Primera vez: la UI debe preguntar si se sincronizan los datos.
+    AskSync,
+    /// Resultado de `Command::SyncData`; `Some` lleva el motivo del fallo.
+    SyncDone(Option<String>),
     Error(String),
 }
 
@@ -272,6 +278,7 @@ async fn run(
     let (convs, mut avatar_jobs) = list_conversations(&manager).await;
     let mut work: VecDeque<Work> = convs.iter().map(|c| Work::Preview(c.id.clone())).collect();
     let mut previews_left = work.len();
+    let mut announce_previews = true;
     let _ = evt.send(Event::Conversations(convs));
     if previews_left == 0 {
         let _ = evt.send(Event::PreviewsDone);
@@ -279,6 +286,11 @@ async fn run(
     work.push_back(Work::Account);
     let mut last_ring: HashMap<ConvId, Instant> = HashMap::new();
     let mut avatar_index: HashMap<ConvId, AvatarJob> = avatar_jobs.drain(..).map(|j| (job_conv(&j).clone(), j)).collect();
+
+    let synced_marker = data_dir().join("synced");
+    if !synced_marker.exists() {
+        let _ = evt.send(Event::AskSync);
+    }
 
     // 2) Conectar y sincronizar en segundo plano, atendiendo órdenes a la vez.
     let stream = manager.receive_messages().await.context("no se pudo abrir el stream")?;
@@ -296,9 +308,14 @@ async fn run(
                                 if let Some(eng) = engine.as_mut() {
                                     let sender = c.metadata.sender.raw_uuid();
                                     let dev = u32::from(c.metadata.sender_device);
+                                    if cm.offer.is_some() {
+                                        refresh_relays(&manager, eng).await;
+                                    }
                                     if let Some((local, remote)) = identity_keys(&store, sender, dev).await {
                                         let age = now_ms().saturating_sub(c.timestamp()) / 1000;
                                         eng.receive(&sender.to_string(), dev, cm, age, local, remote);
+                                    } else {
+                                        warn!("mensaje de llamada ignorado: falta la clave de identidad del contacto");
                                     }
                                 } else if let Some(conv) = call_conv(&c, own) {
                                     let fresh = last_ring.get(&conv).is_none_or(|t| t.elapsed().as_secs() > 45);
@@ -337,7 +354,7 @@ async fn run(
                             let _ = evt.send(Event::Preview { conv, text: m.text, timestamp_ms: m.timestamp_ms });
                         }
                         previews_left = previews_left.saturating_sub(1);
-                        if previews_left == 0 {
+                        if previews_left == 0 && announce_previews {
                             let _ = evt.send(Event::PreviewsDone);
                         }
                     }
@@ -369,10 +386,16 @@ async fn run(
                             CallAction::Ui(ev) => { let _ = evt.send(ev); }
                             CallAction::Send { peer, msg, call_id } => {
                                 let ok = match Uuid::parse_str(&peer) {
-                                    Ok(u) => manager
+                                    Ok(u) => match manager
                                         .send_message(ServiceId::from(Aci::from(u)), ContentBody::CallMessage(msg), now_ms())
                                         .await
-                                        .is_ok(),
+                                    {
+                                        Ok(_) => true,
+                                        Err(e) => {
+                                            warn!(%e, "no se pudo enviar la señalización de la llamada");
+                                            false
+                                        }
+                                    },
                                     Err(_) => false,
                                 };
                                 eng.message_sent(call_id, ok);
@@ -470,6 +493,7 @@ async fn run(
                     Some(Command::StartCall { conv, video: _ }) => {
                         match (engine.as_mut(), parse_conv(&conv)) {
                             (Some(eng), Ok(Thread::Contact(sid))) => {
+                                refresh_relays(&manager, eng).await;
                                 if let Err(e) = eng.start_call(&sid.raw_uuid().to_string()) {
                                     let _ = evt.send(Event::Error(format!("no se pudo llamar: {e:#}")));
                                 }
@@ -486,11 +510,37 @@ async fn run(
                     Some(Command::HangupCall) => { if let Some(e) = engine.as_mut() { e.hangup(); } }
                     Some(Command::MuteCall { muted }) => { if let Some(e) = engine.as_mut() { e.set_muted(muted); } }
                     Some(Command::Link { .. }) => {} // ya vinculado
+                    Some(Command::SyncData) => match manager.sync_from_storage_service().await {
+                        Ok(()) => {
+                            let (convs, jobs) = list_conversations(&manager).await;
+                            work.extend(convs.iter().map(|c| Work::Preview(c.id.clone())));
+                            previews_left = work.iter().filter(|w| matches!(w, Work::Preview(_))).count();
+                            announce_previews = false;
+                            avatar_index.extend(jobs.into_iter().map(|j| (job_conv(&j).clone(), j)));
+                            let _ = evt.send(Event::Conversations(convs));
+                            if let Err(e) = std::fs::write(&synced_marker, b"") {
+                                warn!(%e, "no se pudo recordar la sincronización");
+                            }
+                            let _ = evt.send(Event::SyncDone(None));
+                        }
+                        Err(e) => {
+                            warn!(%e, "fallo al sincronizar");
+                            let _ = evt.send(Event::SyncDone(Some(e.to_string())));
+                        }
+                    },
                 }
             }
         }
     }
     Ok(())
+}
+
+/// Pide a Signal los relés TURN, necesarios para conectar a través de NAT y cortafuegos.
+async fn refresh_relays<S: Store>(manager: &Manager<S, Registered>, engine: &mut calls::CallEngine) {
+    match manager.calling_relays().await {
+        Ok(relays) => engine.set_relays(relays),
+        Err(e) => warn!(%e, "no se pudieron obtener los relés de llamada"),
+    }
 }
 
 async fn recv_call(rx: &mut Option<tokio::sync::mpsc::UnboundedReceiver<calls::CallSignal>>) -> Option<calls::CallSignal> {
@@ -504,9 +554,9 @@ async fn recv_call(rx: &mut Option<tokio::sync::mpsc::UnboundedReceiver<calls::C
 async fn identity_keys(store: &SqliteStore, remote: Uuid, remote_device: u32) -> Option<(Vec<u8>, Vec<u8>)> {
     use presage::libsignal_service::protocol::{DeviceId, IdentityKeyStore, ProtocolAddress};
     let ps = store.aci_protocol_store();
-    let local = ps.get_identity_key_pair().await.ok()?.identity_key().serialize().to_vec();
+    let local = ps.get_identity_key_pair().await.ok()?.identity_key().serialize()[1..].to_vec();
     let addr = ProtocolAddress::new(remote.to_string(), DeviceId::new(u8::try_from(remote_device).ok()?).ok()?);
-    let remote_key = ps.get_identity(&addr).await.ok()??.serialize().to_vec();
+    let remote_key = ps.get_identity(&addr).await.ok()??.serialize()[1..].to_vec();
     Some((local, remote_key))
 }
 

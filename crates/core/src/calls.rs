@@ -51,6 +51,7 @@ mod stub {
         pub fn accept(&mut self) {}
         pub fn hangup(&mut self) {}
         pub fn set_muted(&mut self, _muted: bool) {}
+        pub fn set_relays(&mut self, _relays: Vec<presage::libsignal_service::websocket::calling::TurnServer>) {}
     }
 }
 
@@ -62,6 +63,7 @@ mod real {
     use presage::libsignal_service::{
         prelude::Uuid,
         proto::{call_message as cm_proto, CallMessage},
+        websocket::calling::TurnServer,
     };
     use ringrtc::{
         common::{CallConfig, CallId, CallMediaType, DeviceId, Result as RtcResult},
@@ -177,6 +179,8 @@ mod real {
         _video_source: VideoSource,
         local_device_id: u32,
         active: Option<CallId>,
+        factory: PeerConnectionFactory,
+        relays: Vec<TurnServer>,
     }
 
     impl CallEngine {
@@ -196,9 +200,9 @@ mod real {
                 Box::new(bridge.clone()),
                 Box::new(bridge),
             );
-            let mut cm = CallManager::new(platform, http::DelegatingClient::new(NoHttp), factory, None)?;
+            let mut cm = CallManager::new(platform, http::DelegatingClient::new(NoHttp), factory.clone(), None)?;
             cm.set_self_uuid(own.as_bytes().to_vec())?;
-            Ok((Self { cm, audio, video, _video_source: video_source, local_device_id, active: None }, rx))
+            Ok((Self { cm, audio, video, _video_source: video_source, local_device_id, active: None, factory, relays: vec![] }, rx))
         }
 
         pub fn start_call(&mut self, peer: &str) -> anyhow::Result<u64> {
@@ -209,21 +213,62 @@ mod real {
             Ok(call_id.as_u64())
         }
 
+        pub fn set_relays(&mut self, relays: Vec<TurnServer>) {
+            self.relays = relays;
+        }
+
+        /// RingRTC no abre el audio si no se le indica qué dispositivos usar.
+        /// El primero de cada lista es el predeterminado del sistema.
+        fn select_audio_devices(&mut self) {
+            match self.factory.get_audio_recording_devices() {
+                Ok(list) => match list.list.first() {
+                    Some(d) => {
+                        if let Err(e) = self.factory.set_audio_recording_device_by_id(&d.unique_id, 0) {
+                            tracing::warn!(%e, "no se pudo elegir el micrófono");
+                        }
+                    }
+                    None => tracing::warn!("no hay ningún micrófono"),
+                },
+                Err(e) => tracing::warn!(%e, "no se pudieron listar los micrófonos"),
+            }
+            match self.factory.get_audio_playout_devices() {
+                Ok(list) => match list.list.first() {
+                    Some(d) => {
+                        if let Err(e) = self.factory.set_audio_playout_device_by_id(&d.unique_id, 0) {
+                            tracing::warn!(%e, "no se pudo elegir el altavoz");
+                        }
+                    }
+                    None => tracing::warn!("no hay ningún altavoz"),
+                },
+                Err(e) => tracing::warn!(%e, "no se pudieron listar los altavoces"),
+            }
+        }
+
         fn proceed(&mut self, call_id: CallId) {
             let local_media = LocalMedia {
                 outgoing_audio_track: self.audio.clone(),
                 outgoing_video_track: Some(self.video.clone()),
             };
-            // Sin TURN de Signal todavía: solo STUN público (puede fallar tras NAT simétrico).
-            let ice_config = IceConfig {
-                hide_ip: false,
-                ice_servers: IceServers::new(vec![IceServer::new(
+            self.select_audio_devices();
+            let mut servers = Vec::new();
+            for r in &self.relays {
+                let host = r.hostname.clone().unwrap_or_default();
+                for (hostname, urls) in [(host, &r.urls_with_ips), (String::new(), &r.urls)] {
+                    if !urls.is_empty() {
+                        servers.push(IceServer::new(r.username.clone(), r.password.clone(), hostname, urls.clone()));
+                    }
+                }
+            }
+            if servers.is_empty() {
+                tracing::warn!("sin relés de Signal: se usa solo STUN");
+                servers.push(IceServer::new(
                     String::new(),
                     String::new(),
                     String::new(),
                     vec!["stun:stun.l.google.com:19302".to_string()],
-                )]),
-            };
+                ));
+            }
+            let ice_config = IceConfig { hide_ip: false, ice_servers: IceServers::new(servers) };
             let _ = self.cm.proceed(
                 call_id,
                 NativeCallContext,
@@ -243,6 +288,7 @@ mod real {
                 }
                 CallSignal::State { peer, call_id, phase } => {
                     let id = CallId::new(call_id);
+                    tracing::info!(?phase, "estado de la llamada");
                     match &phase {
                         CallPhase::Incoming => {
                             self.active = Some(id);
